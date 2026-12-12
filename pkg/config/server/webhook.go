@@ -4,6 +4,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -35,9 +36,9 @@ type WebhookSecrets struct {
 	// in case we are rotating secrets and the external service is still using the old secret. These will not
 	// be used when creating new webhooks.
 	PreviousWebhookSecretFile string `mapstructure:"previous_webhook_secret_file"`
-	// PreviousWebhookSecretLinesFile is like PreviousWebhookSecretFile, but with one secret per line,
-	// so secrets may contain spaces.
-	PreviousWebhookSecretLinesFile string `mapstructure:"previous_webhook_secret_lines_file"`
+	// PreviousWebhookSecretBase64File is like PreviousWebhookSecretFile, but with one base64-encoded
+	// secret per line, so secrets may contain any bytes.
+	PreviousWebhookSecretBase64File string `mapstructure:"previous_webhook_secret_base64_file"`
 }
 
 // GetPreviousWebhookSecrets retrieves the previous webhook secrets from the configured files.
@@ -46,14 +47,14 @@ func (wc *WebhookSecrets) GetPreviousWebhookSecrets() ([]string, error) {
 	var secrets []string
 	var errs []error
 	if wc.PreviousWebhookSecretFile != "" {
-		parsed, err := readPreviousWebhookSecretFile(wc.PreviousWebhookSecretFile, strings.Fields)
+		parsed, err := readPreviousWebhookSecretFile(wc.PreviousWebhookSecretFile, splitOnWhitespace)
 		if err != nil {
 			errs = append(errs, err)
 		}
 		secrets = append(secrets, parsed...)
 	}
-	if wc.PreviousWebhookSecretLinesFile != "" {
-		parsed, err := readPreviousWebhookSecretFile(wc.PreviousWebhookSecretLinesFile, parseLineDelimitedSecrets)
+	if wc.PreviousWebhookSecretBase64File != "" {
+		parsed, err := readPreviousWebhookSecretFile(wc.PreviousWebhookSecretBase64File, decodeBase64Lines)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -62,24 +63,36 @@ func (wc *WebhookSecrets) GetPreviousWebhookSecrets() ([]string, error) {
 	return secrets, errors.Join(errs...)
 }
 
-func readPreviousWebhookSecretFile(path string, parse func(string) []string) ([]string, error) {
+func readPreviousWebhookSecretFile(path string, parse func(string) ([]string, error)) ([]string, error) {
 	data, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read previous webhook secrets from file: %w", err)
 	}
-	return parse(string(data)), nil
+	return parse(string(data))
 }
 
-func parseLineDelimitedSecrets(data string) []string {
+func splitOnWhitespace(data string) ([]string, error) {
+	return strings.Fields(data), nil
+}
+
+// decodeBase64Lines decodes one standard base64 secret per line, skipping blank lines.
+// Errors name the line number but never its content, so secrets are not logged.
+func decodeBase64Lines(data string) ([]string, error) {
 	var secrets []string
-	for _, line := range strings.Split(data, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if strings.TrimSpace(line) == "" {
+	var errs []error
+	for i, line := range strings.Split(data, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
-		secrets = append(secrets, line)
+		secret, err := base64.StdEncoding.DecodeString(line)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("previous webhook secret on line %d is not valid base64", i+1))
+			continue
+		}
+		secrets = append(secrets, string(secret))
 	}
-	return secrets
+	return secrets, errors.Join(errs...)
 }
 
 // GetWebhookSecret returns the GitHub App's webhook secret

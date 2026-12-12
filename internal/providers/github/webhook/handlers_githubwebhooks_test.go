@@ -3596,15 +3596,16 @@ func newRepo(id int, fullname, url string) repo {
 func TestValidatePreviousSecretsWithSpacesAndMissingFile(t *testing.T) {
 	t.Parallel()
 
-	const spaced = "this is a bad idea"
+	const spaced = "   not a good secret ! \n"
 	dir := t.TempDir()
-	linesFile := filepath.Join(dir, "previous-lines")
-	require.NoError(t, os.WriteFile(linesFile, []byte(spaced+"\n"), 0o600))
+	base64File := filepath.Join(dir, "previous-base64")
+	encoded := base64.StdEncoding.EncodeToString([]byte(spaced))
+	require.NoError(t, os.WriteFile(base64File, []byte(encoded+"\n"), 0o600))
 
 	cfg := &serverconfig.WebhookConfig{}
 	cfg.WebhookSecret = "current"
 	cfg.PreviousWebhookSecretFile = filepath.Join(dir, "missing")
-	cfg.PreviousWebhookSecretLinesFile = linesFile
+	cfg.PreviousWebhookSecretBase64File = base64File
 
 	payload := []byte(`{"action":"created"}`)
 

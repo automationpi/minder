@@ -5,6 +5,7 @@ package dockerhub
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
@@ -113,13 +114,14 @@ func TestWebhookToken(t *testing.T) {
 	assert.False(t, m.validWebhookToken(providerID, token[:len(token)-1]))
 }
 
-func TestLineDelimitedPreviousSecretKeepsSpaces(t *testing.T) {
+func TestBase64PreviousSecretKeepsExactBytes(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	previousFile := filepath.Join(dir, "previous-lines")
-	const spaced = "this is a bad idea"
-	require.NoError(t, os.WriteFile(previousFile, []byte(spaced+"\n"), 0o600))
+	previousFile := filepath.Join(dir, "previous-base64")
+	const spaced = "   not a good secret ! \n"
+	encoded := base64.StdEncoding.EncodeToString([]byte(spaced))
+	require.NoError(t, os.WriteFile(previousFile, []byte(encoded+"\n"), 0o600))
 
 	providerID := uuid.New()
 	oldManager, err := NewDockerHubProviderClassManager(context.Background(), nil, nil, &serverconfig.DockerHubConfig{
@@ -131,13 +133,13 @@ func TestLineDelimitedPreviousSecretKeepsSpaces(t *testing.T) {
 
 	m, err := NewDockerHubProviderClassManager(context.Background(), nil, nil, &serverconfig.DockerHubConfig{
 		WebhookSecrets: serverconfig.WebhookSecrets{
-			WebhookSecret:                  "current",
-			PreviousWebhookSecretLinesFile: previousFile,
+			WebhookSecret:                   "current",
+			PreviousWebhookSecretBase64File: previousFile,
 		},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{spaced}, m.previousWebhookSecrets)
-	assert.True(t, m.validWebhookToken(providerID, oldToken), "a previous secret that contains spaces still verifies")
+	assert.True(t, m.validWebhookToken(providerID, oldToken), "a previous secret with spaces and a newline still verifies")
 }
 
 func TestWebhookTokenRotation(t *testing.T) {
